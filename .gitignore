@@ -11,3 +11,9 @@ kmeans_cuda/kmeans_cuda
 
 # Generated output files
 centroides_*.txt
+centroides_omp_1.txt
+centroides_omp_2.txt
+centroides_omp_4.txt
+centroides_omp_8.txt
+centroides_omp_16.txt
+centroides_omp_32.txt
