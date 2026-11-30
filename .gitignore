@@ -5,8 +5,8 @@ Base_de_dados/*
 *.data
 
 # Compiled binaries
-kmeans_seq
-kmeans_omp
+kmeans_sequencial/kmeans_seq
+kmeans_OMP/kmeans_omp
 kmeans_cuda/kmeans_cuda
 
 # Generated output files
