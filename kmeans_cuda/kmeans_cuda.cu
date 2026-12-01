@@ -16,7 +16,7 @@
  *     - 32 threads/bloco: [XX.XXXXXX s]
  *
  * COMPILAÇÃO:
- *   nvcc kmeans_cuda.cu -o kmeans_cuda -O3
+ *   nvcc kmeans_cuda.cu -o kmeans_cuda -O3 -arch=sm_80
  * 
  *
  * EXECUÇÃO:
@@ -43,6 +43,7 @@
 #include <string.h>
 #include <float.h>
 #include <time.h>
+#include <chrono>
 #include <omp.h>
 #include <cuda_runtime.h>
 
@@ -53,14 +54,14 @@ typedef struct {
     int K;               /* Número de clusters (centróides) */
     float *pontos;       /* Vetor 1D [N * D]: pontos[i * D + d] */
     float *centroides;   /* Vetor 1D [K * D]: centroides[c * D + d] */
-    float *somas;        /* Vetor 1D [K * D]: somatório auxiliar da atualização */
     int   *cluster_assoc;/* Vetor 1D [N]: índice do cluster de cada ponto */
     int   *contagens;    /* Vetor 1D [K]: quantidade de pontos por cluster */
-    float *d_pontos;       /*Device N*/
-    float *d_centroides;   /*Device centroides*/
-    float *d_somas;        /*Device somas*/
-    int   *d_cluster_assoc;/*Device cluster association*/
-    int   *d_contagens;    /*Device contagens*/
+    float *d_pontos;         /*Device N*/
+    float *d_centroides;     /*Device centroides*/
+    int   *d_cluster_assoc;  /*Device cluster association*/
+    int   *d_contagens;      /*Device contagens*/
+    int   *d_cluster_offsets;/*Device cluster offsets: onde começa cada cluster em d_cluster_points*/
+    int   *d_cluster_points; /*Device cluster points: pontos organizados por cluster*/
 
     int   *d_mudancas;     /*Device mudancas: Contagem de mudanças na iteração.*/
 } KMeansData;
@@ -80,9 +81,9 @@ static double tempo_atual_seg(void) {
  * ---------------------------------------------------------------------------- */
 
 /* Retorna se houve erro (-1: houve erro; 0: não houve erro)*/
-static int verificar_cuda(cudaError_t erro, const char *operacao) {
-    if (erro != cudaSuccess) {
-        fprintf(stderr, "Erro CUDA em %s: %s\n", operacao, cudaGetErrorString(erro));
+static int verificar_cuda(cudaError_t resultado, const char *operacao) {
+    if (resultado != cudaSuccess) {
+        fprintf(stderr, "Erro CUDA em %s: %s\n", operacao, cudaGetErrorString(resultado));
         return -1;
     }
     return 0;
@@ -94,19 +95,18 @@ static int alocar_kmeans(KMeansData *km, int N, int D, int K) {
     km->K = K;
     km->d_pontos = NULL;
     km->d_centroides = NULL;
-    km->d_somas = NULL;
     km->d_cluster_assoc = NULL;
     km->d_contagens = NULL;
+    km->d_cluster_offsets = NULL;
+    km->d_cluster_points = NULL;
     km->d_mudancas = NULL;
 
     km->pontos        = (float *)malloc((size_t)N * (size_t)D * sizeof(float));
     km->centroides    = (float *)malloc((size_t)K * (size_t)D * sizeof(float));
-    km->somas         = (float *)malloc((size_t)K * (size_t)D * sizeof(float));
     km->cluster_assoc = (int *)malloc((size_t)N * sizeof(int));
     km->contagens     = (int *)malloc((size_t)K * sizeof(int));
 
-    if (!km->pontos || !km->centroides || !km->somas ||
-        !km->cluster_assoc || !km->contagens) {
+    if (!km->pontos || !km->centroides || !km->cluster_assoc || !km->contagens) {
         fprintf(stderr, "Erro: falha ao alocar memória para N=%d, D=%d, K=%d.\n", N, D, K);
         return -1;
     }
@@ -115,9 +115,10 @@ static int alocar_kmeans(KMeansData *km, int N, int D, int K) {
     // Meio feio mas fica mais compacto escrito assim
     if (verificar_cuda(cudaMalloc((void **)&km->d_pontos, (size_t)N * (size_t)D * sizeof(float)), "Alocar pontos") ||
         verificar_cuda(cudaMalloc((void **)&km->d_centroides, (size_t)K * (size_t)D * sizeof(float)), "Alocar centroides") ||
-        verificar_cuda(cudaMalloc((void **)&km->d_somas, (size_t)K * (size_t)D * sizeof(float)), "Alocar somas") ||
         verificar_cuda(cudaMalloc((void **)&km->d_cluster_assoc, (size_t)N * sizeof(int)), "Alocar associações") ||
         verificar_cuda(cudaMalloc((void **)&km->d_contagens, (size_t)K * sizeof(int)), "Alocar contagens") ||
+        verificar_cuda(cudaMalloc((void **)&km->d_cluster_offsets, (size_t)(K + 1) * sizeof(int)), "Alocar offsets dos clusters") ||
+        verificar_cuda(cudaMalloc((void **)&km->d_cluster_points, (size_t)N * sizeof(int)), "Alocar índices dos pontos por cluster") ||
         verificar_cuda(cudaMalloc((void **)&km->d_mudancas, sizeof(int)), "Alocar contador de mudanças")) {
         return -1;
     }
@@ -129,14 +130,14 @@ static void liberar_kmeans(KMeansData *km) {
     // Liberação device
     if (km->d_pontos) cudaFree(km->d_pontos);
     if (km->d_centroides) cudaFree(km->d_centroides);
-    if (km->d_somas) cudaFree(km->d_somas);
     if (km->d_cluster_assoc) cudaFree(km->d_cluster_assoc);
     if (km->d_contagens) cudaFree(km->d_contagens);
+    if (km->d_cluster_offsets) cudaFree(km->d_cluster_offsets);
+    if (km->d_cluster_points) cudaFree(km->d_cluster_points);
     if (km->d_mudancas) cudaFree(km->d_mudancas);
     // Liberação host
     free(km->pontos);
     free(km->centroides);
-    free(km->somas);
     free(km->cluster_assoc);
     free(km->contagens);
 }
@@ -281,24 +282,29 @@ static int copiar_resultados_para_host(KMeansData *km) {
 __global__ void etapa_atribuicao_mudancas(int N, int D, int K, const float *pontos, const float *centroides, int *cluster_assoc, int *total_mudancas) {
     int indice = blockIdx.x * blockDim.x + threadIdx.x;
     
-    // Mudanças no bloco
+    // Mudanças no bloco de threads
     extern __shared__ int mudancas_bloco[]; 
     
     int mudou = 0; // Se o ponto associado à thread mudou de centróide
 
     if (indice < N) { // Garantir acessos dentro da memória
-        const float *p = &pontos[(size_t)indice * (size_t)D];
+        const float *p = &pontos[(size_t)indice * (size_t)D]; // Ponto da thread
         float menor_dist = FLT_MAX; // Começa no valor máximo para sempre diminuir
         int melhor_c = 0; // Melhor centróide encontrado para o ponto da thread
 
+        // Para cada centróide
         for (int c = 0; c < K; c++) {
             const float *cent = &centroides[(size_t)c * (size_t)D];
             float dist_sq = 0.0f;
 
             /* Distância euclidiana ao quadrado (sem sqrtf: preserva a ordenação) */
+            /* Repete por cada dimensão do ponto */
             for (int d = 0; d < D; d++) {
-                float diff = p[d] - cent[d];
-                dist_sq += diff * diff;
+                // ___f é para operações de float
+                // _rn é para arredondamento
+                float diff = __fsub_rn(p[d], cent[d]);
+                float squared = __fmul_rn(diff, diff);
+                dist_sq = __fadd_rn(dist_sq, squared);
             }
 
             // Se encontrar um centróide melhor
@@ -308,6 +314,7 @@ __global__ void etapa_atribuicao_mudancas(int N, int D, int K, const float *pont
             }
         }
 
+        // Se o novo melhor centróide for diferente do antigo
         if (cluster_assoc[indice] != melhor_c) {
             cluster_assoc[indice] = melhor_c;
             mudou = 1;
@@ -357,53 +364,103 @@ static int etapa_atribuicao(KMeansData *km, int num_threads) {
  * Soma as coordenadas dos pontos por cluster e recalcula a média aritmética.
  * ---------------------------------------------------------------------------- */
 
-/* Acumulação das coordenadas e contagens */
-__global__ void etapa_atualizacao_par_acumulacao(int N, int D, const float *pontos, const int *cluster_assoc, float *somas, int *contagens) {
+/* Conta pontos por cluster */
+__global__ void etapa_atualizacao_par_contagens(int N, const int *cluster_assoc, int *contagens) {
     size_t indice = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (indice < N) {
         int c = cluster_assoc[indice];
-        const float *p = &pontos[(size_t)indice * (size_t)D];
-
         atomicAdd(&contagens[c], 1);
-        for (int d = 0; d < D; d++) {
-            atomicAdd(&somas[(size_t)c * (size_t)D + (size_t)d], p[d]);
+    }
+}
+
+/* Determina offsets dos clusters em d_cluster_offsets */
+__global__ void etapa_atualizacao_par_offsets(int K, const int *contagens, int *offsets) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        offsets[0] = 0;
+        for (int c = 0; c < K; c++) {
+            offsets[c + 1] = offsets[c] + contagens[c];
         }
     }
 }
 
-/* Normalização: divide soma pela contagem (mantém centróide se cluster vazio) */
-__global__ void etapa_atualizacao_par_normalizacao(int D, int K, const float *somas, float *centroides, const int *contagens) {
+/* Constrói d_cluster_points, para reproduzir a soma float sequencial */
+__global__ void etapa_atualizacao_par_indices(int N, int K, const int *cluster_assoc, const int *offsets, int *cluster_points) {
+    int c = (int)blockIdx.x; // Cluster que a thread é responsável por
+    // Uma thread apenas acessa o cluster e 
+    if (threadIdx.x == 0 && c < K) {
+        int pos = offsets[c]; // Posição inicial do cluster
+        // Para cada ponto
+        for (int i = 0; i < N; i++) {
+            // Se o ponto estiver associado ao cluster, inserí-lo
+            if (cluster_assoc[i] == c) {
+                cluster_points[pos++] = i;
+            }
+        }
+    }
+}
+
+/* Soma de elementos e normalização da nova coordenada */
+__global__ void etapa_atualizacao_par_normalizacao(int D, int K, const float *pontos, const int *cluster_points, const int *offsets, float *centroides, const int *contagens) {
 
     size_t indice = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     size_t total_coordenadas = (size_t)K * (size_t)D;
 
+    // Acesso somente a elementos existentes
     if (indice < total_coordenadas) {
         int c = (int)(indice / (size_t)D);
+        // Confere se o cluster tem elementos
         if (contagens[c] > 0) {
-            centroides[indice] = somas[indice] / (float)contagens[c];
+            float soma = 0.0f;
+            for (int pos = offsets[c]; pos < offsets[c + 1]; pos++) {
+                int point_index = cluster_points[pos];
+                float value = pontos[(size_t)point_index * (size_t)D + (indice % (size_t)D)];
+                soma = __fadd_rn(soma, value);
+            }
+            // ___f é para operações de float
+            // _rn é para arredondamento
+            float inv_count = __fdiv_rn(1.0f, (float)contagens[c]); // Média a ser aplicada
+            // Determinação do novo centróide do cluster
+            centroides[indice] = __fmul_rn(soma, inv_count); // Soma/(número de elementos no cluster)
         }
     }
 }
 
+// Etapa de atualização pós-determinação dos novos centróides de cada ponto
 static int etapa_atualizacao(KMeansData *km, int num_threads) {
     int N = km->N;
     int K = km->K;
 
     int n_blocks = (N + num_threads - 1) / num_threads;
-    if (verificar_cuda(cudaMemset(km->d_somas, 0, (size_t)K * (size_t)km->D * sizeof(float)), "Zerar somas") ||
-        verificar_cuda(cudaMemset(km->d_contagens, 0, (size_t)K * sizeof(int)), "Zerar contagens")) {
+    if (verificar_cuda(cudaMemset(km->d_contagens, 0, (size_t)K * sizeof(int)), "Zerar contagens")) {
         return -1;
     }
-    etapa_atualizacao_par_acumulacao<<<n_blocks, num_threads>>>(km->N, km->D, km->d_pontos, km->d_cluster_assoc, km->d_somas, km->d_contagens);
 
-    if (verificar_cuda(cudaGetLastError(), "Lançar kernel de acumulação")) {
+    // Conta quantidade de pontos em cada cluster
+    etapa_atualizacao_par_contagens<<<n_blocks, num_threads>>>(km->N, km->d_cluster_assoc, km->d_contagens);
+
+    if (verificar_cuda(cudaGetLastError(), "Lançar kernel de contagem")) {
+        return -1;
+    }
+
+    // Determina offset de cada cluster em d_cluster_offsets
+    //   Chamado em kernel ao invés de em CPU para não necessitar de copiar dados de device para a memória
+    // e da memória para o device
+    etapa_atualizacao_par_offsets<<<1, 1>>>(K, km->d_contagens, km->d_cluster_offsets);
+    if (verificar_cuda(cudaGetLastError(), "Lançar kernel de offsets")) {
+        return -1;
+    }
+
+    // Ordena os pontos sequencialmente
+    etapa_atualizacao_par_indices<<<K, 1>>>(N, K, km->d_cluster_assoc, km->d_cluster_offsets, km->d_cluster_points);
+    if (verificar_cuda(cudaGetLastError(), "Lançar kernel de ordenação dos índices")) {
         return -1;
     }
 
     size_t total_coordenadas = (size_t)K * (size_t)km->D;
     n_blocks = (int)((total_coordenadas + (size_t)num_threads - 1) / (size_t)num_threads);
 
-    etapa_atualizacao_par_normalizacao<<<n_blocks, num_threads>>>(km->D, km->K, km->d_somas, km->d_centroides, km->d_contagens);
+    // Soma de elementos e normalização da nova coordenada
+    etapa_atualizacao_par_normalizacao<<<n_blocks, num_threads>>>(km->D, km->K, km->d_pontos, km->d_cluster_points, km->d_cluster_offsets, km->d_centroides, km->d_contagens);
     
     return verificar_cuda(cudaGetLastError(), "Lançar kernel de normalização");
 }
@@ -499,17 +556,26 @@ int main(int argc, char **argv) {
     double t_ini = tempo_atual_seg();
 
     int iter = 0;
-    for (iter = 0; iter < max_iter; iter++) {
-        int mudancas = etapa_atribuicao(&km, num_threads_block);
+    //for (iter = 0; iter < max_iter; iter++) {
+    //    int mudancas = etapa_atribuicao(&km, num_threads_block);
+    //    if (mudancas < 0 || etapa_atualizacao(&km, num_threads_block) != 0) {
+    //        liberar_kmeans(&km);
+    //        return 1;
+    //    }
+
+    //    if (mudancas == 0) {
+    //        iter++;
+    //        break;
+    //    }
+    //}
+    int mudancas = N;
+    while (mudancas > 0) {
+        mudancas = etapa_atribuicao(&km, num_threads_block);
         if (mudancas < 0 || etapa_atualizacao(&km, num_threads_block) != 0) {
             liberar_kmeans(&km);
             return 1;
         }
-
-        if (mudancas == 0) {
-            iter++;
-            break;
-        }
+        iter++;
     }
 
     double t_fim = tempo_atual_seg();
@@ -525,7 +591,7 @@ int main(int argc, char **argv) {
     double sse = calcular_sse(&km);
     salvar_centroides(arquivo_saida, &km);
 
-    printf("=== K-means Paralelo (%d threads/bloco) ===\n", num_threads_block);
+    printf("=== K-means CUDA (%d threads/bloco) ===\n", num_threads_block);
     printf("Entrada          : %s (N=%d, D=%d, K=%d)\n", arquivo_entrada, N, D, K);
     printf("Iteracoes        : %d / %d\n", iter, max_iter);
     printf("Tempo de I/O     : %.6f s\n", t_io_fim - t_io_ini);

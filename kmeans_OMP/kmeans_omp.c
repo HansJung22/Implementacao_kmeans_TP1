@@ -347,8 +347,9 @@ int main(int argc, char **argv) {
             threads_efetivas = nthreads;
         }
 
-        int iter;
-        for (iter = 0; iter < max_iter; iter++) {
+        int iter = 0;
+        mudancas = n_pts;
+        while (mudancas > 0) {
             /* Cada thread zera seu próprio acumulador em paralelo (sem contenção) */
             memset(minha_soma, 0, (size_t)n_clust * (size_t)n_dims * sizeof(float));
             memset(minha_cont, 0, (size_t)n_clust * sizeof(int));
@@ -445,6 +446,7 @@ int main(int argc, char **argv) {
                 iter++;
                 break;
             }
+            iter++;
         }
 
         #pragma omp single nowait

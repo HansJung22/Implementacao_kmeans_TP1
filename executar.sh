@@ -59,17 +59,19 @@ if [ ! -f "kmeans_sequencial/kmeans_seq.c" ]; then
     exit 1
 fi
 
-echo ""
-echo "[1/3] Compilando kmeans_seq.c..."
-$CC $CFLAGS kmeans_sequencial/kmeans_seq.c -o kmeans_sequencial/kmeans_seq
-
-echo "[1/3] Executando kmeans_seq..."
-./kmeans_sequencial/kmeans_seq "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" kmeans_sequencial/centroides_seq.txt
+if [ -f "kmeans_sequencial/kmeans_seq.c" ]; then
+    echo ""
+    echo "[1/3] Compilando kmeans_seq.c..."
+    $CC $CFLAGS kmeans_sequencial/kmeans_seq.c -o kmeans_sequencial/kmeans_seq
+    
+    echo "[1/3] Executando kmeans_seq..."
+    ./kmeans_sequencial/kmeans_seq "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" kmeans_sequencial/centroides_seq.txt
+fi
 
 # ------------------------------------------------------------------------------
 # 3. Compilação e Benchmark — Versão OpenMP (se kmeans_omp.c existir)
 # ------------------------------------------------------------------------------
-if [ -f "kmeans_omp/kmeans_omp.c" ]; then
+if [ -f "kmeans_OMP/kmeans_omp.c" ]; then
     echo ""
     echo "[2/3] Compilando kmeans_omp.c..."
     $CC $CFLAGS -fopenmp kmeans_omp/kmeans_omp.c -o kmeans_omp/kmeans_omp
@@ -94,7 +96,7 @@ if [ -f "kmeans_cuda/kmeans_cuda.cu" ]; then
     echo ""
     if command -v nvcc >/dev/null 2>&1; then
         echo "[3/3] Compilando kmeans_cuda.cu..."
-        nvcc -O3 kmeans_cuda/kmeans_cuda.cu -o kmeans_cuda/kmeans_cuda
+        nvcc -O3 kmeans_cuda/kmeans_cuda.cu -o kmeans_cuda/kmeans_cuda -arch=sm_80
         
         echo ""
 

@@ -364,14 +364,21 @@ int main(int argc, char **argv) {
     double t_ini = tempo_atual_seg();
 
     int iter = 0;
-    for (iter = 0; iter < max_iter; iter++) {
-        int mudancas = etapa_atribuicao(&km);
+    //for (iter = 0; iter < max_iter; iter++) {
+    //    int mudancas = etapa_atribuicao(&km);
+    //    etapa_atualizacao(&km);
+
+    //    if (mudancas == 0) {
+    //        iter++;
+    //        break;
+    //    }
+    //}
+    int mudancas = N;
+    while (mudancas > 0) {
+        mudancas = etapa_atribuicao(&km);
         etapa_atualizacao(&km);
 
-        if (mudancas == 0) {
-            iter++;
-            break;
-        }
+        iter++;
     }
 
     double t_fim = tempo_atual_seg();
