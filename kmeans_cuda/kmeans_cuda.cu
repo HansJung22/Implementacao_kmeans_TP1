@@ -411,15 +411,18 @@ __global__ void etapa_atualizacao_par_normalizacao(int D, int K, const float *po
         // Confere se o cluster tem elementos
         if (contagens[c] > 0) {
             float soma = 0.0f;
+            // Para cada ponto no cluster
             for (int pos = offsets[c]; pos < offsets[c + 1]; pos++) {
                 int point_index = cluster_points[pos];
+                // (indice % D) garante acesso a dimensões diferentes, assim threads
+                // diferentes trabalham com o mesmo cluster
                 float value = pontos[(size_t)point_index * (size_t)D + (indice % (size_t)D)];
                 soma = __fadd_rn(soma, value);
             }
             // ___f é para operações de float
             // _rn é para arredondamento
             float inv_count = __fdiv_rn(1.0f, (float)contagens[c]); // Média a ser aplicada
-            // Determinação do novo centróide do cluster
+            // Salva novo resultado do centróide na dimensão
             centroides[indice] = __fmul_rn(soma, inv_count); // Soma/(número de elementos no cluster)
         }
     }
@@ -568,8 +571,8 @@ int main(int argc, char **argv) {
     //        break;
     //    }
     //}
-    int mudancas = N;
-    while (mudancas > 0) {
+    int mudancas = 1;
+    while (mudancas > 0 && iter < max_iter) {
         mudancas = etapa_atribuicao(&km, num_threads_block);
         if (mudancas < 0 || etapa_atualizacao(&km, num_threads_block) != 0) {
             liberar_kmeans(&km);

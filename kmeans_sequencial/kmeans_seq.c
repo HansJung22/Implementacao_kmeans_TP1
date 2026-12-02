@@ -374,7 +374,7 @@ int main(int argc, char **argv) {
     //    }
     //}
     int mudancas = N;
-    while (mudancas > 0) {
+    while (mudancas > 0 && iter < max_iter) {
         mudancas = etapa_atribuicao(&km);
         etapa_atualizacao(&km);
 
