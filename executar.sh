@@ -16,7 +16,7 @@ set -e
 #    ./executar.sh Base_de_dados/covtype.data 581012 54 64 80 0
 #
 #    Execução completa:
-#    ./executar.sh Base_de_dados/YearPredictionMSD.txt 515345 90 64 50 1
+#    ./executar.sh Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1
 #
 #    Execução reduzida:
 #    ./executar.sh Base_de_dados/teste_5k.txt 5001 90 64 50 1
@@ -25,7 +25,7 @@ ARQUIVO_DADOS="${1:-Base_de_dados/YearPredictionMSD.txt}"
 N="${2:-515345}"
 D="${3:-90}"
 K="${4:-64}"
-MAX_ITER="${5:-50}"
+MAX_ITER="${5:-1000}"
 SKIP_COL0="${6:-1}"
 
 # Seleciona o compilador C disponível (gcc padrão ou gcc-8 no PARCODE)
@@ -63,20 +63,21 @@ if [ -f "kmeans_sequencial/kmeans_seq.c" ]; then
     echo ""
     echo "[1/3] Compilando kmeans_seq.c..."
     $CC $CFLAGS kmeans_sequencial/kmeans_seq.c -o kmeans_sequencial/kmeans_seq
-    
+
     echo "[1/3] Executando kmeans_seq..."
     ./kmeans_sequencial/kmeans_seq "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" kmeans_sequencial/centroides_seq.txt
 fi
 
 # ------------------------------------------------------------------------------
 # 3. Compilação e Benchmark — Versão OpenMP (se kmeans_omp.c existir)
+# -f "kmeans_OMP/kmeans_omp.c"
 # ------------------------------------------------------------------------------
 if [ -f "kmeans_OMP/kmeans_omp.c" ]; then
     echo ""
     echo "[2/3] Compilando kmeans_omp.c..."
     $CC $CFLAGS -fopenmp kmeans_omp/kmeans_omp.c -o kmeans_omp/kmeans_omp
 
-    for THREADS in 1 2 4 8 16 32; do
+    for THREADS in 32 16 8 4 2 1; do
         echo ""
         echo "--- Executando OpenMP com $THREADS thread(s) ---"
         OMP_NUM_THREADS=$THREADS ./kmeans_omp/kmeans_omp "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" "kmeans_omp/centroides_omp_${THREADS}.txt"
@@ -91,6 +92,7 @@ fi
 
 # ------------------------------------------------------------------------------
 # 4. Compilação e Execução — Versão CUDA (se kmeans_cuda.cu e nvcc existirem)
+# -f "kmeans_cuda/kmeans_cuda.cu"
 # ------------------------------------------------------------------------------
 if [ -f "kmeans_cuda/kmeans_cuda.cu" ]; then
     echo ""
@@ -100,7 +102,7 @@ if [ -f "kmeans_cuda/kmeans_cuda.cu" ]; then
         
         echo ""
 
-        for THREADS in 1 2 4 8 16 32; do
+        for THREADS in 32 16 8 4 2 1; do
             echo ""
             echo "--- Executando CUDA com $THREADS thread(s) por bloco ---"
             ./kmeans_cuda/kmeans_cuda "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" "$THREADS" kmeans_cuda/centroides_cuda_${THREADS}.txt
