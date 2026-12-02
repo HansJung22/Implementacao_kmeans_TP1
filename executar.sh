@@ -75,14 +75,14 @@ fi
 if [ -f "kmeans_OMP/kmeans_omp.c" ]; then
     echo ""
     echo "[2/3] Compilando kmeans_omp.c..."
-    $CC $CFLAGS -fopenmp kmeans_omp/kmeans_omp.c -o kmeans_omp/kmeans_omp
+    $CC $CFLAGS -fopenmp kmeans_OMP/kmeans_omp.c -o kmeans_OMP/kmeans_omp
 
     for THREADS in 32 16 8 4 2 1; do
         echo ""
         echo "--- Executando OpenMP com $THREADS thread(s) ---"
-        OMP_NUM_THREADS=$THREADS ./kmeans_omp/kmeans_omp "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" "kmeans_omp/centroides_omp_${THREADS}.txt"
+        OMP_NUM_THREADS=$THREADS ./kmeans_OMP/kmeans_omp "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" "kmeans_OMP/centroides_omp_${THREADS}.txt"
 
-        if diff -q kmeans_sequencial/centroides_seq.txt "kmeans_omp/centroides_omp_${THREADS}.txt" >/dev/null; then
+        if diff -q kmeans_sequencial/centroides_seq.txt "kmeans_OMP/centroides_omp_${THREADS}.txt" >/dev/null; then
             echo "Validação (diff): OK (idêntico ao sequencial)"
         else
             echo "Validação (diff): AVISO - diferença encontrada em centroides_omp_${THREADS}.txt"

@@ -42,7 +42,7 @@ typedef struct {
     int K;               /* Número de clusters (centróides) */
     float *pontos;       /* Vetor 1D [N * D]: pontos[i * D + d] */
     float *centroides;   /* Vetor 1D [K * D]: centroides[c * D + d] */
-    float *somas;        /* Vetor 1D [K * D]: somatório auxiliar da atualização */
+    double *somas;       /* Vetor 1D [K * D]: somatório auxiliar em double (precisão numérica) */
     int   *cluster_assoc;/* Vetor 1D [N]: índice do cluster de cada ponto */
     int   *contagens;    /* Vetor 1D [K]: quantidade de pontos por cluster */
 } KMeansData;
@@ -66,7 +66,7 @@ static int alocar_kmeans(KMeansData *km, int N, int D, int K) {
 
     km->pontos        = (float *)malloc((size_t)N * (size_t)D * sizeof(float));
     km->centroides    = (float *)malloc((size_t)K * (size_t)D * sizeof(float));
-    km->somas         = (float *)malloc((size_t)K * (size_t)D * sizeof(float));
+    km->somas         = (double *)malloc((size_t)K * (size_t)D * sizeof(double));
     km->cluster_assoc = (int *)malloc((size_t)N * sizeof(int));
     km->contagens     = (int *)malloc((size_t)K * sizeof(int));
 
@@ -244,36 +244,36 @@ static void etapa_atualizacao(KMeansData *km) {
     const int K = km->K;
     const float *pontos = km->pontos;
     const int *cluster_assoc = km->cluster_assoc;
-    float *somas = km->somas;
+    double *somas = km->somas;
     float *centroides = km->centroides;
     int *contagens = km->contagens;
 
     /* Zera acumuladores da iteração */
-    memset(somas, 0, (size_t)K * (size_t)D * sizeof(float));
+    memset(somas, 0, (size_t)K * (size_t)D * sizeof(double));
     memset(contagens, 0, (size_t)K * sizeof(int));
 
-    /* Acumulação das coordenadas e contagens */
+    /* Acumulação das coordenadas em double (evita perda de precisão na soma) e contagens */
     for (int i = 0; i < N; i++) {
         int c = cluster_assoc[i];
         contagens[c]++;
 
-        float *soma_c = &somas[(size_t)c * (size_t)D];
+        double *soma_c = &somas[(size_t)c * (size_t)D];
         const float *p = &pontos[(size_t)i * (size_t)D];
 
         for (int d = 0; d < D; d++) {
-            soma_c[d] += p[d];
+            soma_c[d] += (double)p[d];
         }
     }
 
     /* Normalização: divide soma pela contagem (mantém centróide se cluster vazio) */
     for (int c = 0; c < K; c++) {
         if (contagens[c] > 0) {
-            float inv_count = 1.0f / (float)contagens[c];
+            double inv_count = 1.0 / (double)contagens[c];
             float *cent = &centroides[(size_t)c * (size_t)D];
-            const float *soma_c = &somas[(size_t)c * (size_t)D];
+            const double *soma_c = &somas[(size_t)c * (size_t)D];
 
             for (int d = 0; d < D; d++) {
-                cent[d] = soma_c[d] * inv_count;
+                cent[d] = (float)(soma_c[d] * inv_count);
             }
         }
     }
@@ -364,21 +364,14 @@ int main(int argc, char **argv) {
     double t_ini = tempo_atual_seg();
 
     int iter = 0;
-    //for (iter = 0; iter < max_iter; iter++) {
-    //    int mudancas = etapa_atribuicao(&km);
-    //    etapa_atualizacao(&km);
-
-    //    if (mudancas == 0) {
-    //        iter++;
-    //        break;
-    //    }
-    //}
-    int mudancas = N;
-    while (mudancas > 0 && iter < max_iter) {
-        mudancas = etapa_atribuicao(&km);
+    for (iter = 0; iter < max_iter; iter++) {
+        int mudancas = etapa_atribuicao(&km);
         etapa_atualizacao(&km);
 
-        iter++;
+        if (mudancas == 0) {
+            iter++;
+            break;
+        }
     }
 
     double t_fim = tempo_atual_seg();
