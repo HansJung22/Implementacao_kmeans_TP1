@@ -1,232 +1,272 @@
 ================================================================================
-GUIA DE COMPILACAO E EXECUCAO - PROJETO 01: K-MEANS (SEQUENCIAL, OPENMP E CUDA)
+GUIA DE COMPILAÇÃO E EXECUÇÃO
+PROJETO 01 — IMPLEMENTAÇÃO PARALELA DO ALGORITMO K-MEANS (SEQ, OPENMP E CUDA)
 ================================================================================
 
-Este arquivo apresenta um guia pratico, em portugues do Brasil, para compilar e
-executar cada programa e script presente neste repositorio.
+Disciplina    : Computação Paralela — ICEI / PUC Minas
+Contribuidores: Felipe Pereira, Mateus Ottoni e Rikerson Silva
+
+Este arquivo apresenta instruções completas de como preparar o ambiente,
+compilar e executar todas as versões do algoritmo K-means (Sequencial, OpenMP
+e CUDA) e os scripts auxiliares presentes neste repositório.
 
 --------------------------------------------------------------------------------
-1. ESTRUTURA DO PROJETO
+1. ESTRUTURA DO REPOSITÓRIO
 --------------------------------------------------------------------------------
 
 CoPa_TP1/
 |-- Base_de_dados/
+|   |-- .gitkeep                   (Mantém a pasta no Git)
 |   |-- YearPredictionMSD.txt      (Base principal: N=515345, D=90, skip_col0=1)
-|   |-- teste_5k.txt               (Base reduzida para testes rapidos: N=5000, D=90)
+|   |-- teste_5k.txt               (Base reduzida para testes: N=5000, D=90)
 |-- kmeans_sequencial/
-|   |-- kmeans_seq.c               (Implementacao sequencial em C)
-|   |-- executar.sh                (Script automatizado de compilacao/execucao)
-|   |-- test_run.sh                (Teste rapido comparando C com scikit-learn)
-|   |-- validar_sklearn.py         (Validacao de referencia em Python)
+|   |-- kmeans_seq.c               (Implementação sequencial de referência em C)
+|   |-- executar.sh                (Script auxiliar para execução isolada)
+|   |-- test_run.sh                (Teste rápido comparando C com scikit-learn)
+|   |-- validar_sklearn.py         (Validação de referência em Python)
 |-- kmeans_OMP/
-|   |-- kmeans_omp.c               (Implementacao paralela em CPU com OpenMP)
-|   |-- benchmark_oficial.sh       (Benchmark completo: Sequencial vs OpenMP)
+|   |-- kmeans_omp.c               (Implementação paralela CPU com OpenMP)
+|   |-- benchmark_oficial.sh       (Benchmark dedicado: Sequencial vs OpenMP)
 |-- kmeans_cuda/
-|   |-- kmeans_cuda.cu             (Implementacao paralela em GPU com CUDA)
-|-- readme.md                      (Documentacao geral do projeto)
-|-- readme.txt                     (Este guia de execucao)
+|   |-- kmeans_cuda.cu             (Implementação paralela GPU com CUDA)
+|-- executar.sh                    (Script principal: compila e executa tudo)
+|-- executar_teste_5k.sh           (Script de teste rápido na base de 5k pontos)
+|-- execution_times.csv            (Tempos registrados no benchmark completo)
+|-- readme.md                      (Documentação geral do projeto em Markdown)
+|-- readme.txt                     (Este guia de compilação e execução)
 
 --------------------------------------------------------------------------------
-2. PRE-REQUISITOS
+2. PRÉ-REQUISITOS E PREPARAÇÃO DA BASE DE DADOS
 --------------------------------------------------------------------------------
 
-- Sistema operacional: Linux (ambiente recomendado, ex.: Ubuntu / servidor PARCODE)
+2.1. Ferramentas necessárias:
+- Sistema operacional: Linux (Ubuntu / servidor PARCODE / WSL)
 - Compilador C com suporte a OpenMP: gcc (ou gcc-8)
-- Toolkit NVIDIA CUDA (para a versao GPU): nvcc e placa NVIDIA compativel
-- Python 3 com numpy e scikit-learn (apenas para o script validar_sklearn.py)
+- Toolkit NVIDIA CUDA (para a versão GPU): nvcc e placa NVIDIA compatível
+- Python 3 com numpy e scikit-learn (opcional, apenas para validar_sklearn.py)
 
-Para verificar se as ferramentas estao disponiveis no terminal:
+Para verificar se as ferramentas estão instaladas no terminal:
   gcc --version
+  echo | cpp -fopenmp -dM | grep -i openmp
   nvcc --version
   python3 --version
 
---------------------------------------------------------------------------------
-3. SIGNIFICADO DOS PARAMETROS DE LINHA DE COMANDO
---------------------------------------------------------------------------------
+2.2. Base de dados:
+Os arquivos da pasta Base_de_dados/ não são versionados no Git devido ao tamanho
+(~448 MB). Antes de executar:
+  1) Baixe a base YearPredictionMSD (UCI Machine Learning Repository) e salve
+     o arquivo em:
+       Base_de_dados/YearPredictionMSD.txt
 
-Todos os programas em C/CUDA recebem os seguintes parametros basicos:
+  2) Para gerar a base reduzida de testes rápidos (5.000 linhas), execute a
+     partir da raiz do repositório:
+       head -n 5000 Base_de_dados/YearPredictionMSD.txt > Base_de_dados/teste_5k.txt
 
-  <arquivo_entrada>   Caminho para a base de dados (.txt/.csv ou binario .bin)
-  <N>                 Numero de pontos (linhas) a serem lidos da base
-  <D>                 Numero de dimensoes (colunas numericas) por ponto
-  <K>                 Numero de clusters (centroides)
-  <max_iter>          Numero maximo de iteracoes do K-means
-  <skip_col0>         1 para ignorar a primeira coluna (ex.: ano em
-                      YearPredictionMSD.txt); 0 para usar todas as colunas
-  [saida.txt]         (Opcional) Nome do arquivo onde os centroides finais serao
-                      salvos
-
-Parametros especificos:
-  [num_threads]        (Opcional em kmeans_omp) Quantidade de threads OpenMP.
-                       Tambem pode ser definida via OMP_NUM_THREADS.
-  <num_threads_block>  (Obrigatorio em kmeans_cuda) Quantidade de threads por
-                       bloco na GPU (ex.: 1, 2, 4, 8, 16, 32, 128, 256).
+2.3. Nota para Windows / WSL (quebras de linha CRLF):
+Caso algum script .sh apresente erro ao executar no Linux/WSL por quebra de
+linha no formato Windows, execute na raiz do projeto:
+  sed -i 's/\r$//' executar.sh executar_teste_5k.sh
 
 --------------------------------------------------------------------------------
-4. COMO EXECUTAR CADA PROGRAMA
+3. PARÂMETROS DE LINHA DE COMANDO
+--------------------------------------------------------------------------------
+
+Assinatura de cada executável:
+
+  Sequencial:
+    ./kmeans_seq  <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> [saida.txt]
+
+  OpenMP:
+    ./kmeans_omp  <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> [saida.txt] [num_threads]
+
+  CUDA:
+    ./kmeans_cuda <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> <num_threads_block> [saida.txt]
+
+Significado dos parâmetros:
+  <arquivo_entrada>    Caminho para a base (.txt/.csv ou binário .bin)
+  <N>                  Número de pontos (linhas) a ler da base
+  <D>                  Número de dimensões (colunas numéricas) por ponto
+  <K>                  Número de clusters (centróides)
+  <max_iter>           Limite máximo de iterações (para antes se mudancas == 0)
+  <skip_col0>          1 para descartar a primeira coluna (ex.: ano em
+                       YearPredictionMSD.txt); 0 para usar todas as colunas
+  <num_threads_block>  (Obrigatório em CUDA) Quantidade de threads por bloco na
+                       GPU (ex.: 1, 2, 4, 8, 16, 32)
+  [saida.txt]          (Opcional) Arquivo onde os centróides finais serão salvos
+  [num_threads]        (Opcional em OpenMP) Quantidade de threads OpenMP; também
+                       pode ser definida pela variável OMP_NUM_THREADS
+
+--------------------------------------------------------------------------------
+4. EXECUÇÃO AUTOMATIZADA (SCRIPTS NA RAIZ DO PROJETO)
+--------------------------------------------------------------------------------
+
+Todos os comandos desta seção devem ser executados na raiz do repositório
+(pasta CoPa_TP1/).
+
+================================================================================
+4.1. BENCHMARK COMPLETO — TODAS AS VERSÕES (executar.sh)
+================================================================================
+
+Compila e executa automaticamente:
+  1) kmeans_sequencial/kmeans_seq.c (referência)
+  2) kmeans_OMP/kmeans_omp.c (com 32, 16, 8, 4, 2 e 1 threads)
+  3) kmeans_cuda/kmeans_cuda.cu (com 32, 16, 8, 4, 2 e 1 threads por bloco)
+
+Ao final de cada execução paralela, compara os centróides com a versão
+sequencial usando diff.
+
+Passos:
+  1) Conceda permissão de execução (apenas na primeira vez):
+       chmod +x executar.sh
+
+  2) Execute com os parâmetros padrão (YearPredictionMSD: N=515345, D=90,
+     K=64, max_iter=1000, skip_col0=1):
+       ./executar.sh
+
+  3) Ou informe os parâmetros manualmente:
+       ./executar.sh Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1
+
+Observação CUDA: o script compila kmeans_cuda.cu com "-arch=sm_80". Caso a GPU
+do ambiente utilize outra arquitetura (ex.: sm_61 para GT 1030, sm_75 para
+Turing, sm_86 para RTX série 30), ajuste a flag -arch na linha 101 de
+executar.sh ou compile manualmente (seção 5.3).
+
+================================================================================
+4.2. TESTE RÁPIDO COM 5.000 PONTOS (executar_teste_5k.sh)
+================================================================================
+
+Compila e executa as versões Sequencial, OpenMP (1 a 32 threads) e CUDA
+(1 a 32 threads/bloco) na base reduzida Base_de_dados/teste_5k.txt, validando
+as saídas com diff.
+
+Passos:
+  1) Conceda permissão de execução (apenas na primeira vez):
+       chmod +x executar_teste_5k.sh
+
+  2) Execute com os parâmetros padrão (N=5000, D=90, K=64, max_iter=50,
+     skip_col0=1):
+       ./executar_teste_5k.sh
+
+  3) Ou execute com os parâmetros usados na validação em Python (K=8,
+     max_iter=20):
+       ./executar_teste_5k.sh Base_de_dados/teste_5k.txt 5000 90 8 20 1
+
+--------------------------------------------------------------------------------
+5. COMPILAÇÃO E EXECUÇÃO MANUAL DE CADA VERSÃO
+--------------------------------------------------------------------------------
+
+Os comandos abaixo consideram que o terminal está na raiz do repositório
+(CoPa_TP1/).
+
+================================================================================
+5.1. VERSÃO SEQUENCIAL (kmeans_sequencial/kmeans_seq.c)
+================================================================================
+
+1) Compilação:
+     gcc -O3 -std=c99 -Wall -Wextra kmeans_sequencial/kmeans_seq.c -o kmeans_sequencial/kmeans_seq
+
+2) Execução na base completa (YearPredictionMSD):
+     ./kmeans_sequencial/kmeans_seq Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1 kmeans_sequencial/centroides_seq.txt
+
+3) Execução na base de teste rápida (teste_5k):
+     ./kmeans_sequencial/kmeans_seq Base_de_dados/teste_5k.txt 5000 90 64 50 1 kmeans_sequencial/centroides_seq_5k.txt
+
+Observação: Se [saida.txt] for omitido, o arquivo padrão salvo é
+"centroides_seq.txt" no diretório atual.
+
+================================================================================
+5.2. VERSÃO PARALELA OPENMP — CPU (kmeans_OMP/kmeans_omp.c)
+================================================================================
+
+1) Compilação (obrigatória a flag -fopenmp):
+     gcc -O3 -std=c99 -Wall -Wextra -fopenmp kmeans_OMP/kmeans_omp.c -o kmeans_OMP/kmeans_omp
+
+2) Execução na base completa definindo threads via OMP_NUM_THREADS (ex.: 8):
+     OMP_NUM_THREADS=8 ./kmeans_OMP/kmeans_omp Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1 kmeans_OMP/centroides_omp_8.txt
+
+3) Execução na base completa passando o número de threads como 8º argumento:
+     ./kmeans_OMP/kmeans_omp Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1 kmeans_OMP/centroides_omp_8.txt 8
+
+4) Execução na base de teste rápida (4 threads):
+     OMP_NUM_THREADS=4 ./kmeans_OMP/kmeans_omp Base_de_dados/teste_5k.txt 5000 90 64 50 1 kmeans_OMP/centroides_omp_5k_4.txt
+
+Observação: Se [saida.txt] for omitido, o arquivo padrão salvo é
+"centroides_omp.txt" no diretório atual. Para testar escalabilidade, varie o
+número de threads entre 1, 2, 4, 8, 16 e 32.
+
+================================================================================
+5.3. VERSÃO PARALELA CUDA — GPU (kmeans_cuda/kmeans_cuda.cu)
+================================================================================
+
+1) Compilação com nvcc:
+     nvcc -O3 kmeans_cuda/kmeans_cuda.cu -o kmeans_cuda/kmeans_cuda -arch=sm_80
+
+   (Dica: remova "-arch=sm_80" ou substitua pela arquitetura Compute Capability
+   da GPU disponível no ambiente caso necessário.)
+
+2) Execução na base completa (ex.: 16 threads por bloco):
+     ./kmeans_cuda/kmeans_cuda Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1 16 kmeans_cuda/centroides_cuda_16.txt
+
+3) Execução na base de teste rápida (ex.: 16 threads por bloco):
+     ./kmeans_cuda/kmeans_cuda Base_de_dados/teste_5k.txt 5000 90 64 50 1 16 kmeans_cuda/centroides_cuda_5k_16.txt
+
+Observação: Se [saida.txt] for omitido, o arquivo padrão salvo é
+"centroides_par_c.txt" no diretório atual. Para avaliar o desempenho em GPU,
+varie <num_threads_block> entre 1, 2, 4, 8, 16 e 32.
+
+--------------------------------------------------------------------------------
+6. SCRIPTS AUXILIARES E VALIDAÇÃO DE CORRETUDE
 --------------------------------------------------------------------------------
 
 ================================================================================
-4.1. VERSAO SEQUENCIAL (kmeans_sequencial/kmeans_seq.c)
+6.1. BENCHMARK SEQUENCIAL vs OPENMP (kmeans_OMP/benchmark_oficial.sh)
 ================================================================================
 
-1) Entre na pasta do programa:
-   cd kmeans_sequencial
+Compila e executa kmeans_seq e kmeans_omp (1, 2, 4, 8, 16 e 32 threads),
+valida 1 thread contra o sequencial via diff e imprime tabela de Tempo,
+Speedup e Eficiência.
 
-2) Compile o codigo:
-   gcc -O3 -std=c99 -Wall -Wextra kmeans_seq.c -o kmeans_seq
+  cd kmeans_OMP
+  chmod +x benchmark_oficial.sh
 
-3) Execute o programa:
-   Sintaxe:
-     ./kmeans_seq <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> [saida.txt]
+  # Base completa (padrão do script: max_iter=50)
+  ./benchmark_oficial.sh
 
-   Exemplo com a base completa (YearPredictionMSD):
-     ./kmeans_seq ../Base_de_dados/YearPredictionMSD.txt 515345 90 64 50 1 centroides_seq.txt
+  # Base completa até convergência (max_iter=1000)
+  ./benchmark_oficial.sh ../Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1
 
-   Exemplo com a base de teste rapida (teste_5k):
-     ./kmeans_seq ../Base_de_dados/teste_5k.txt 5000 90 8 20 1 centroides_seq.txt
-
-   Observacao: Se [saida.txt] for omitido, o arquivo padrao salvo e
-   "centroides_seq.txt".
+  # Base reduzida (teste_5k)
+  ./benchmark_oficial.sh ../Base_de_dados/teste_5k.txt 5000 90 8 20 1
 
 ================================================================================
-4.2. VERSAO PARALELA OPENMP - CPU (kmeans_OMP/kmeans_omp.c)
+6.2. VALIDAÇÃO COM SCIKIT-LEARN (kmeans_sequencial/validar_sklearn.py)
 ================================================================================
 
-1) Entre na pasta do programa:
-   cd kmeans_OMP
+Executa o K-means da biblioteca scikit-learn (algoritmo de Lloyd, tol=0.0,
+inicialização determinística com os primeiros K pontos) em teste_5k.txt
+(K=8, max_iter=20) para validar a corretude da implementação em C.
 
-2) Compile o codigo (com a flag -fopenmp):
-   gcc -O3 -std=c99 -Wall -Wextra -fopenmp kmeans_omp.c -o kmeans_omp
+  cd kmeans_sequencial
+  source ../.venv/bin/activate   # opcional, se utilizar o ambiente virtual
+  python3 validar_sklearn.py
 
-3) Execute o programa:
-   Sintaxe:
-     OMP_NUM_THREADS=<T> ./kmeans_omp <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> [saida.txt] [num_threads]
-
-   Exemplo com 4 threads na base completa (usando variavel de ambiente):
-     OMP_NUM_THREADS=4 ./kmeans_omp ../Base_de_dados/YearPredictionMSD.txt 515345 90 64 50 1 centroides_omp_4.txt
-
-   Exemplo com 8 threads na base completa (passando o numero de threads como argumento):
-     ./kmeans_omp ../Base_de_dados/YearPredictionMSD.txt 515345 90 64 50 1 centroides_omp_8.txt 8
-
-   Exemplo com a base de teste rapida (4 threads):
-     OMP_NUM_THREADS=4 ./kmeans_omp ../Base_de_dados/teste_5k.txt 5000 90 8 20 1 centroides_omp_4.txt
-
-   Observacao: Se [saida.txt] for omitido, o arquivo padrao salvo e
-   "centroides_omp.txt".
+Para executar kmeans_seq, validar_sklearn.py e visualizar as primeiras colunas
+dos centróides em sequência (com kmeans_seq já compilado):
+  cd kmeans_sequencial
+  chmod +x test_run.sh
+  ./test_run.sh
 
 ================================================================================
-4.3. VERSAO PARALELA CUDA - GPU (kmeans_cuda/kmeans_cuda.cu)
+6.3. VALIDAÇÃO ENTRE AS VERSÕES VIA DIFF
 ================================================================================
 
-1) Entre na pasta do programa:
-   cd kmeans_cuda
+A partir da raiz do projeto, compare os centróides salvos pelas versões
+paralelas contra a referência sequencial:
 
-2) Compile o codigo com nvcc:
-   nvcc -O3 kmeans_cuda.cu -o kmeans_cuda
+  diff -q kmeans_sequencial/centroides_seq.txt kmeans_OMP/centroides_omp_8.txt
+  diff -q kmeans_sequencial/centroides_seq.txt kmeans_cuda/centroides_cuda_16.txt
 
-3) Execute o programa:
-   Sintaxe:
-     ./kmeans_cuda <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> <num_threads_block> [saida.txt]
-
-   Exemplo com a base completa (32 threads por bloco):
-     ./kmeans_cuda ../Base_de_dados/YearPredictionMSD.txt 515345 90 64 50 1 32 centroides_cuda.txt
-
-   Exemplo com a base de teste rapida (2 threads por bloco):
-     ./kmeans_cuda ../Base_de_dados/teste_5k.txt 5000 90 8 20 1 2 centroides_cuda.txt
-
-   Observacao: Se [saida.txt] for omitido, o arquivo padrao salvo e
-   "centroides_par_c.txt".
-
-================================================================================
-4.4. VALIDACAO COM SCIKIT-LEARN (kmeans_sequencial/validar_sklearn.py)
-================================================================================
-
-Este script executa o K-means da biblioteca scikit-learn na base teste_5k.txt
-(K=8, max_iter=20) com inicializacao identica (primeiros K pontos) para validar
-os resultados gerados pelas implementacoes em C.
-
-1) Entre na pasta:
-   cd kmeans_sequencial
-
-2) (Opcional) Ative o ambiente virtual, se existir:
-   source ../.venv/bin/activate
-
-3) Execute o script:
-   python3 validar_sklearn.py
-
---------------------------------------------------------------------------------
-5. SCRIPTS AUXILIARES DE AUTOMACAO E BENCHMARK
---------------------------------------------------------------------------------
-
-================================================================================
-5.1. BENCHMARK OFICIAL SEQUENCIAL vs OPENMP (kmeans_OMP/benchmark_oficial.sh)
-================================================================================
-
-Compila e executa automaticamente a versao sequencial e a versao OpenMP com
-1, 2, 4, 8, 16 e 32 threads, valida a saida de 1 thread contra o sequencial via
-diff e imprime a tabela final de Tempo, Speedup e Eficiencia.
-
-1) Entre na pasta kmeans_OMP:
-   cd kmeans_OMP
-
-2) Conceda permissao de execucao (apenas na primeira vez):
-   chmod +x benchmark_oficial.sh
-
-3) Execute o benchmark completo (usa YearPredictionMSD.txt por padrao):
-   ./benchmark_oficial.sh
-
-   Ou execute na base reduzida de teste:
-   ./benchmark_oficial.sh ../Base_de_dados/teste_5k.txt 5000 90 8 20 1
-
-================================================================================
-5.2. SCRIPT DE TESTE RAPIDO E VALIDACAO (kmeans_sequencial/test_run.sh)
-================================================================================
-
-Executa kmeans_seq na base teste_5k.txt, roda validar_sklearn.py e exibe as
-primeiras colunas dos centroides salvos para comparacao visual.
-
-1) Certifique-se de ja ter compilado kmeans_seq (secao 4.1).
-
-2) Entre na pasta kmeans_sequencial e execute:
-   cd kmeans_sequencial
-   chmod +x test_run.sh
-   ./test_run.sh
-
-================================================================================
-5.3. SCRIPT AUTOMATIZADO GERAL (kmeans_sequencial/executar.sh)
-================================================================================
-
-Compila e executa kmeans_seq.c (e tambem kmeans_omp.c / kmeans_cuda.cu caso
-os arquivos-fonte estejam na mesma pasta).
-
-1) Entre na pasta kmeans_sequencial:
-   cd kmeans_sequencial
-
-2) Conceda permissao de execucao:
-   chmod +x executar.sh
-
-3) Execute passando o caminho da base de dados:
-   Base completa:
-     ./executar.sh ../Base_de_dados/YearPredictionMSD.txt
-
-   Base reduzida:
-     ./executar.sh ../Base_de_dados/teste_5k.txt 5000 90 8 20 1
-
-   Nota: Caso queira executar a versao CUDA, utilize o comando manual descrito
-   na secao 4.3, pois kmeans_cuda exige o parametro <num_threads_block>.
-
---------------------------------------------------------------------------------
-6. VALIDACAO ENTRE AS VERSOES (DIFF)
---------------------------------------------------------------------------------
-
-Para verificar se os centroides gerados pelas versoes paralelas coincidem com a
-versao sequencial, utilize o comando diff no terminal (a partir da raiz do
-projeto):
-
-  diff -q kmeans_sequencial/centroides_seq.txt kmeans_OMP/centroides_omp_4.txt
-  diff -q kmeans_sequencial/centroides_seq.txt kmeans_cuda/centroides_cuda.txt
-
-Se nao houver saida no terminal, os arquivos sao identicos. Pequenas variacoes
-na ultima casa decimal podem ocorrer em execucoes paralelas devido a ordem de
-soma em ponto flutuante (float 32 bits).
+Se o comando não produzir saída no terminal, os arquivos são idênticos.
+Eventuais diferenças na última casa decimal em CUDA podem ocorrer devido ao
+arredondamento em ponto flutuante de 32 bits (float) frente à acumulação em
+double na CPU.
