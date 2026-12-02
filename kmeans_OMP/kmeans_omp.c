@@ -15,17 +15,13 @@
  *
  *
  * RESUMO DAS MODIFICAÇÕES PARA PARALELIZAÇÃO (OpenMP):
- *   1. Região paralela persistente (#pragma omp parallel) envolvendo todo o
+ *   1. omp_set_dynamic(0) e omp_set_num_threads para controlar o número de threads.
+ *   2. Região paralela persistente (#pragma omp parallel) envolvendo todo o
  *      laço de iterações, eliminando o overhead de fork-join a cada iteração.
- *   2. Padrão MAP (#pragma omp for schedule(static) reduction(+:mudancas))
+ *   3. Padrão MAP (#pragma omp for schedule(static) reduction(+:mudancas))
  *      para distribuição uniforme dos N pontos entre as threads.
- *   3. Padrão REDUCE sem locks (sem critical/atomic): cada thread acumula em
- *      buffers privados (somas_locais e contagens_locais) durante a própria
- *      passada de atribuição (lendo pontos[] da RAM apenas 1 vez por iteração).
- *   4. Proteção contra False Sharing: cada bloco privado de thread recebe
- *      padding alinhado a 64 bytes (múltiplo de 16 floats/ints).
- *   5. Redução global e normalização paralelizadas por cluster (c = 0..K-1).
- *   6. omp_set_dynamic(0) garantindo criação exata de 1..32 threads nos testes.
+ *   4. Atualização paralela por cluster, somando pontos em ordem original para
+ *      reproduzir a acumulação float sequencial sem variação entre threads.
  *
  * COMPILAÇÃO:
  *   gcc -O3 -std=c99 -Wall -Wextra -fopenmp kmeans_omp.c -o kmeans_omp
@@ -45,9 +41,6 @@
 #include <string.h>
 #include <float.h>
 #include <omp.h>
-
-/* Alinhamento em elementos de 4 bytes para linha de cache de 64 bytes (64 / 4 = 16) */
-#define CACHE_LINE_ELEMS 16
 
 /* Estrutura idêntica à versão sequencial (layout 1D contíguo) */
 typedef struct {
@@ -270,30 +263,8 @@ int main(int argc, char **argv) {
     if (num_threads_arg > 0) {
         omp_set_num_threads(num_threads_arg);
     }
-    int max_threads = omp_get_max_threads();
-
     KMeansData km;
     if (alocar_kmeans(&km, N, D, K) != 0) {
-        liberar_kmeans(&km);
-        return 1;
-    }
-
-    /* MUDANÇA OPENMP #2: Pré-alocação de acumuladores privados por thread
-     * com padding de 64 bytes (CACHE_LINE_ELEMS = 16 floats ou 16 ints).
-     * - Evita o uso de #pragma omp critical / atomic dentro do laço de N pontos.
-     * - Elimina False Sharing entre linhas de cache de threads adjacentes.
-     * - Alocado 1 única vez fora do laço iterativo (sem malloc/free por iteração). */
-    size_t elems_soma   = (size_t)K * (size_t)D;
-    size_t stride_somas = ((elems_soma + CACHE_LINE_ELEMS - 1) / CACHE_LINE_ELEMS) * CACHE_LINE_ELEMS;
-    size_t stride_cont  = (((size_t)K + CACHE_LINE_ELEMS - 1) / CACHE_LINE_ELEMS) * CACHE_LINE_ELEMS;
-
-    float *somas_locais     = (float *)malloc((size_t)max_threads * stride_somas * sizeof(float));
-    int   *contagens_locais = (int *)malloc((size_t)max_threads * stride_cont * sizeof(int));
-
-    if (!somas_locais || !contagens_locais) {
-        fprintf(stderr, "Erro: falha ao alocar buffers privados OpenMP para %d threads.\n", max_threads);
-        free(somas_locais);
-        free(contagens_locais);
         liberar_kmeans(&km);
         return 1;
     }
@@ -301,8 +272,6 @@ int main(int argc, char **argv) {
     /* Leitura de disco isolada da medição de desempenho do K-means */
     double t_io_ini = omp_get_wtime();
     if (carregar_dados(arquivo_entrada, &km, skip_col0) != 0) {
-        free(somas_locais);
-        free(contagens_locais);
         liberar_kmeans(&km);
         return 1;
     }
@@ -314,21 +283,19 @@ int main(int argc, char **argv) {
     /* ========================================================================
      * INÍCIO DA REGIÃO CRONOMETRADA (COMPUTAÇÃO PARALELA K-MEANS)
      * ======================================================================== */
-    int mudancas = 0;
+    int mudancas = 1;
     int iter_executadas = 0;
     int threads_efetivas = 1;
 
     double t_ini = omp_get_wtime();
 
-    /* MUDANÇA OPENMP #3: Região paralela persistente envolvendo todo o laço
+    /* MUDANÇA OPENMP #2: Região paralela persistente envolvendo todo o laço
      * de iterações. Evita o custo repetido de criação/destruição de threads
      * (fork-join) a cada iteração do K-means. default(none) força declaração
      * explícita de escopo, prevenindo compartilhamentos acidentais. */
     #pragma omp parallel default(none) \
-        shared(km, max_iter, somas_locais, contagens_locais, \
-               stride_somas, stride_cont, mudancas, iter_executadas, threads_efetivas)
+        shared(km, max_iter, mudancas, iter_executadas, threads_efetivas)
     {
-        const int tid      = omp_get_thread_num();
         const int nthreads = omp_get_num_threads();
         const int n_pts    = km.N;
         const int n_dims   = km.D;
@@ -338,22 +305,13 @@ int main(int argc, char **argv) {
         float *restrict centroides    = km.centroides;
         int   *restrict cluster_assoc = km.cluster_assoc;
 
-        /* Ponteiros exclusivos desta thread nos buffers com padding */
-        float *restrict minha_soma = &somas_locais[(size_t)tid * stride_somas];
-        int   *restrict minha_cont = &contagens_locais[(size_t)tid * stride_cont];
-
         #pragma omp single nowait
         {
             threads_efetivas = nthreads;
         }
 
         int iter = 0;
-        mudancas = n_pts;
-        while (mudancas > 0) {
-            /* Cada thread zera seu próprio acumulador em paralelo (sem contenção) */
-            memset(minha_soma, 0, (size_t)n_clust * (size_t)n_dims * sizeof(float));
-            memset(minha_cont, 0, (size_t)n_clust * sizeof(int));
-
+        while (iter < max_iter) {
             /* Apenas uma thread zera o contador global de mudanças;
              * a barreira implícita do 'single' garante mudancas == 0 antes do 'for'. */
             #pragma omp single
@@ -361,13 +319,13 @@ int main(int argc, char **argv) {
                 mudancas = 0;
             }
 
-            /* MUDANÇA OPENMP #4: ETAPA 1 (Padrão MAP) + ETAPA 2a (REDUCE LOCAL)
+            /* MUDANÇA OPENMP #3: ETAPA 1 (Padrão MAP)
              * - schedule(static): divisão em blocos contíguos de tamanho ~N/P.
              *   Ideal pois cada ponto executa exatamente K*D operações (carga uniforme),
              *   evitando overhead dinâmico e maximizando acertos na cache L1/L2.
              * - reduction(+:mudancas): soma privada por thread combinada ao final.
-             * - Fusão de leitura: acumular em minha_soma logo após encontrar melhor_c
-             *   evita ler a matriz pontos[] (~185 MB) duas vezes da RAM por iteração. */
+             * - A atribuição é separada da soma para que a atualização possa
+             *   preservar a ordem sequencial de acumulação. */
             #pragma omp for schedule(static) reduction(+:mudancas)
             for (int i = 0; i < n_pts; i++) {
                 const float *restrict p = &pontos[(size_t)i * (size_t)n_dims];
@@ -395,38 +353,27 @@ int main(int argc, char **argv) {
                     mudancas++;
                 }
 
-                /* Acumulação local exclusiva desta thread (zero data race) */
-                minha_cont[melhor_c]++;
-                float *restrict soma_local_c = &minha_soma[(size_t)melhor_c * (size_t)n_dims];
-                for (int d = 0; d < n_dims; d++) {
-                    soma_local_c[d] += p[d];
-                }
             }
-            /* Barreira implícita do 'omp for': 'mudancas' e todos os buffers locais
-             * estão completos e consistentes para todas as threads. */
+            /* Barreira implícita: todas as associações estão prontas. */
 
             /* Salva critério de parada em variável privada ANTES da próxima barreira,
              * impedindo corrida com o reset 'mudancas = 0' da iteração seguinte. */
             int convergiu = (mudancas == 0);
 
-            /* MUDANÇA OPENMP #5: ETAPA 2b (REDUCE GLOBAL + NORMALIZAÇÃO)
-             * Cada cluster 'c' é reduzido de forma independente em paralelo:
-             * soma-se as contribuições de todas as threads [0..nthreads-1] e
-             * atualiza-se imediatamente centroides[c]. */
+            /* MUDANÇA OPENMP #4: Atualizar clusters em paralelo, somando pontos
+             * para reproduzir exatamente a acumulação float sequencial. */
             #pragma omp for schedule(static)
             for (int c = 0; c < n_clust; c++) {
                 int total_c = 0;
-                float *restrict soma_global_c = &km.somas[(size_t)c * (size_t)n_dims];
-                memset(soma_global_c, 0, (size_t)n_dims * sizeof(float));
+                float *restrict soma_c = &km.somas[(size_t)c * (size_t)n_dims];
+                memset(soma_c, 0, (size_t)n_dims * sizeof(float));
 
-                for (int t = 0; t < nthreads; t++) {
-                    int count_t = contagens_locais[(size_t)t * stride_cont + (size_t)c];
-                    if (count_t > 0) {
-                        total_c += count_t;
-                        const float *restrict soma_t =
-                            &somas_locais[(size_t)t * stride_somas + (size_t)c * (size_t)n_dims];
+                for (int i = 0; i < n_pts; i++) {
+                    if (cluster_assoc[i] == c) {
+                        total_c++;
+                        const float *restrict p = &pontos[(size_t)i * (size_t)n_dims];
                         for (int d = 0; d < n_dims; d++) {
-                            soma_global_c[d] += soma_t[d];
+                            soma_c[d] += p[d];
                         }
                     }
                 }
@@ -436,17 +383,16 @@ int main(int argc, char **argv) {
                     float inv_count = 1.0f / (float)total_c;
                     float *restrict cent = &centroides[(size_t)c * (size_t)n_dims];
                     for (int d = 0; d < n_dims; d++) {
-                        cent[d] = soma_global_c[d] * inv_count;
+                        cent[d] = soma_c[d] * inv_count;
                     }
                 }
             }
             /* Barreira implícita do 'omp for': novos centróides visíveis a todas as threads */
 
+            iter++;
             if (convergiu) {
-                iter++;
                 break;
             }
-            iter++;
         }
 
         #pragma omp single nowait
@@ -472,8 +418,6 @@ int main(int argc, char **argv) {
     printf("SSE final        : %.4e\n", sse);
     printf("Centroides salvos: %s\n", arquivo_saida);
 
-    free(somas_locais);
-    free(contagens_locais);
     liberar_kmeans(&km);
     return 0;
 }
