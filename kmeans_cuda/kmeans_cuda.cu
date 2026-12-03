@@ -4,35 +4,40 @@
  * Arquivo: kmeans_cuda.cu (Versão Paralela com CUDA)
  * ============================================================================
  *
- * TEMPOS DE EXECUÇÃO:
- *   Hardware : [Ex: PARCODE - Intel Core / PC Pessoal]
- *   Dataset  : [Ex: YearPredictionMSD (N=515345, D=90, K=64, max_iter=50)]
- *   Paralelo CUDA
- *     -  1  thread/bloco: [XX.XXXXXX s]
- *     -  2 threads/bloco: [XX.XXXXXX s]
- *     -  4 threads/bloco: [XX.XXXXXX s]
- *     -  8 threads/bloco: [XX.XXXXXX s]
- *     - 16 threads/bloco: [XX.XXXXXX s]
- *     - 32 threads/bloco: [XX.XXXXXX s]
+ * Tempos de Execução:
+ *   Hardware : PC Pessoal (RTX 3060, 6 GB de VRAM, 32 GB de RAM)
+ *   Dataset  : YearPredictionMSD (N=515345, D=90, K=64, max_iter=50)
+ * 
+ *   Sequencial: 1580,409945 s
+ *   CUDA:
+ *     -  1  thread/bloco: [311,481569 s] ( 5,073x)
+ *     -  2 threads/bloco: [177,030460 s] ( 8,927x)
+ *     -  4 threads/bloco: [113,661001 s] (13,904x)
+ *     -  8 threads/bloco: [ 85,109722 s] (18,569x)
+ *     - 16 threads/bloco: [ 78,979750 s] (20,010x)
+ *     - 32 threads/bloco: [106,655769 s] (14,817x)
+ * 
+ * Resumo das modificações:
+ * 1_ Cada ponto é tratado por uma thread para identificar seu novo cluster/centróide
+ * 2_ Contagem das modificações em uma iteração feitas separadas por bloco.
+ *    1 thread do bloco adiciona o subvalor ao contador global via operação atômica.
+ * 3_ Cada ponto adiciona ao contador do seu cluster (operação atômica).
+ * 4_ Ordena pontos em array com base nos elementosde cada cluster para preparar
+ *    para reposicionamento.
+ * 5_ Cada dimensão do centróide do cluster é recalculada por uma thread.
  *
  * COMPILAÇÃO:
  *   nvcc kmeans_cuda.cu -o kmeans_cuda -O3 -arch=sm_80
- * 
  *
  * EXECUÇÃO:
  *   ./kmeans_cuda <arquivo_entrada> <N> <D> <K> <max_iter> <skip_col0> <num_threads_block> [saida.txt]
  *
  * EXEMPLOS:
- *   ./kmeans_cuda/kmeans_cuda Base_de_dados/teste_5k.txt 5001 90 64 50 1 2 centroides_par.txt
+ *   ./kmeans_cuda/kmeans_cuda Base_de_dados/teste_5k.txt 5001 90 64 50 1 2 centroides_cuda.txt
  * 
  *   YearPredictionMSD (2 threads por bloco) (descarta coluna 0 = ano):
- *     ./kmeans_cuda/kmeans_cuda Base_de_dados/YearPredictionMSD.txt 515345 90 64 50 1 2 centroides_par.txt
- *
- *   Covertype (2 threads por bloco) (usa todas as 54 colunas numéricas):
- *     ./kmeans_cuda/kmeans_cuda Base_de_dados/covtype.data 581012 54 64 50 0 2 centroides_par.txt
- *
- *   Arquivo pré-convertido em binário 4 threads (extensão .bin):
- *     ./kmeans_cuda/kmeans_cuda Base_de_dados/dados.bin 515345 90 64 50 0 4 centroides_par.txt
+ *     ./kmeans_cuda/kmeans_cuda Base_de_dados/YearPredictionMSD.txt 515345 90 64 1000 1 2 centroides_cuda.txt
+ * 
  * ============================================================================
  */
 
@@ -367,6 +372,9 @@ static int etapa_atribuicao(KMeansData *km, int num_threads) {
 /* Conta pontos por cluster */
 __global__ void etapa_atualizacao_par_contagens(int N, const int *cluster_assoc, int *contagens) {
     size_t indice = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    //   Idealmente agruparia todos do bloco e depois faria a
+    // operação atômica, mas não sei como fazer em caso de 
+    // terem elementos pertencentes a clusters diferentes
     if (indice < N) {
         int c = cluster_assoc[indice];
         atomicAdd(&contagens[c], 1);
@@ -375,6 +383,8 @@ __global__ void etapa_atualizacao_par_contagens(int N, const int *cluster_assoc,
 
 /* Determina offsets dos clusters em d_cluster_offsets */
 __global__ void etapa_atualizacao_par_offsets(int K, const int *contagens, int *offsets) {
+    //   Poderia ser otimizado melhor mas número de clusters
+    // tende a não ser tão alto, então não é muito detrimental
     if (blockIdx.x == 0 && threadIdx.x == 0) {
         offsets[0] = 0;
         for (int c = 0; c < K; c++) {
@@ -386,7 +396,7 @@ __global__ void etapa_atualizacao_par_offsets(int K, const int *contagens, int *
 /* Constrói d_cluster_points, para reproduzir a soma float sequencial */
 __global__ void etapa_atualizacao_par_indices(int N, int K, const int *cluster_assoc, const int *offsets, int *cluster_points) {
     int c = (int)blockIdx.x; // Cluster que a thread é responsável por
-    // Uma thread apenas acessa o cluster e 
+    // Uma thread apenas acessa o cluster c 
     if (threadIdx.x == 0 && c < K) {
         int pos = offsets[c]; // Posição inicial do cluster
         // Para cada ponto
@@ -410,20 +420,20 @@ __global__ void etapa_atualizacao_par_normalizacao(int D, int K, const float *po
         int c = (int)(indice / (size_t)D);
         // Confere se o cluster tem elementos
         if (contagens[c] > 0) {
-            float soma = 0.0f;
+            double soma = 0.0;
             // Para cada ponto no cluster
             for (int pos = offsets[c]; pos < offsets[c + 1]; pos++) {
                 int point_index = cluster_points[pos];
                 // (indice % D) garante acesso a dimensões diferentes, assim threads
                 // diferentes trabalham com o mesmo cluster
                 float value = pontos[(size_t)point_index * (size_t)D + (indice % (size_t)D)];
-                soma = __fadd_rn(soma, value);
+                soma = __dadd_rn(soma, (double)value);
             }
-            // ___f é para operações de float
+            // ___d é para operações de double
             // _rn é para arredondamento
-            float inv_count = __fdiv_rn(1.0f, (float)contagens[c]); // Média a ser aplicada
+            double inv_count = __ddiv_rn(1.0, (double)contagens[c]); // Média a ser aplicada
             // Salva novo resultado do centróide na dimensão
-            centroides[indice] = __fmul_rn(soma, inv_count); // Soma/(número de elementos no cluster)
+            centroides[indice] = (float)__dmul_rn(soma, inv_count);
         }
     }
 }

@@ -101,7 +101,7 @@ Significado dos parâmetros:
 --------------------------------------------------------------------------------
 
 Todos os comandos desta seção devem ser executados na raiz do repositório
-(pasta CoPa_TP1/).
+(pasta Implementacao_kmeans_TP1/).
 
 ================================================================================
 4.1. BENCHMARK COMPLETO — TODAS AS VERSÕES (executar.sh)
@@ -156,7 +156,7 @@ Passos:
 --------------------------------------------------------------------------------
 
 Os comandos abaixo consideram que o terminal está na raiz do repositório
-(CoPa_TP1/).
+(Implementacao_kmeans_TP1/).
 
 ================================================================================
 5.1. VERSÃO SEQUENCIAL (kmeans_sequencial/kmeans_seq.c)
@@ -270,3 +270,28 @@ Se o comando não produzir saída no terminal, os arquivos são idênticos.
 Eventuais diferenças na última casa decimal em CUDA podem ocorrer devido ao
 arredondamento em ponto flutuante de 32 bits (float) frente à acumulação em
 double na CPU.
+
+--------------------------------------------------------------------------------
+7. TEMPO DE EXECUÇÃO
+--------------------------------------------------------------------------------
+
+Os seguintes tempos de execução foram medidos em máquina com as
+seguintes definições:
+- RTX 3060;
+- 6 GB de VRAM;
+- 32 GB de RAM.
+
+|  Versão  | Tempo I/O | Tempo K-Means | Tempo Total | Speedup |
+| Seq      | 33,669794 |   1546,740151 | 1580,409945 | ------- |
+| OMP-01   | 14,267146 |   1565,082052 | 1579,349198 |  1,0006 |
+| OMP-02   | 14,539158 |    835,812098 |  850,351256 |   1,858 |
+| OMP-04   | 14,861152 |    495,182071 |  509,993591 |   3,098 |
+| OMP-08   | 14,280857 |    299,820299 |  314,101156 |   5,031 |
+| OMP-16   | 14,123676 |    197,496984 |  212,620660 |   7,433 |
+| OMP-32   | 14,084737 |    187,642030 |  201,726767 |   7,834 |
+| CUDA-01  | 20,634035 |    290,847534 |  311,481569 |   5,073 |
+| CUDA-02  | 19,021350 |    158,009110 |  177,030460 |   8,927 |
+| CUDA-04  | 19,515965 |     94,145036 |  113,661001 |  13,904 |
+| CUDA-08  | 18,451661 |     66,658061 |   85,109722 |  18,569 |
+| CUDA-16  | 19,456970 |     59,522780 |   78,979750 |  20,010 |
+| CUDA-32  | 15,345407 |     91,310362 |  106,655769 |  14,817 |
