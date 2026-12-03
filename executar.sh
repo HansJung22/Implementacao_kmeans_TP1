@@ -102,7 +102,7 @@ if [ -f "kmeans_cuda/kmeans_cuda.cu" ]; then
         
         echo ""
 
-        for THREADS in 32 16 8 4 2 1; do
+        for THREADS in 256 128 64 32 16 8 4 2 1; do
             echo ""
             echo "--- Executando CUDA com $THREADS thread(s) por bloco ---"
             ./kmeans_cuda/kmeans_cuda "$ARQUIVO_DADOS" "$N" "$D" "$K" "$MAX_ITER" "$SKIP_COL0" "$THREADS" kmeans_cuda/centroides_cuda_${THREADS}.txt

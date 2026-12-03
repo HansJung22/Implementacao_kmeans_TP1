@@ -54,8 +54,8 @@ Para verificar se as ferramentas estão instaladas no terminal:
 2.2. Base de dados:
 Os arquivos da pasta Base_de_dados/ não são versionados no Git devido ao tamanho
 (~448 MB). Antes de executar:
-  1) Baixe a base YearPredictionMSD (UCI Machine Learning Repository) e salve
-     o arquivo em:
+  1) Baixe a base YearPredictionMSD (https://archive.ics.uci.edu/dataset/203/yearpredictionmsd)
+     e salve o arquivo em:
        Base_de_dados/YearPredictionMSD.txt
 
   2) Para gerar a base reduzida de testes rápidos (5.000 linhas), execute a
@@ -272,14 +272,15 @@ arredondamento em ponto flutuante de 32 bits (float) frente à acumulação em
 double na CPU.
 
 --------------------------------------------------------------------------------
-7. TEMPO DE EXECUÇÃO
+7. TEMPO DE EXECUÇÃO (BASE DE DADOS COMPLETA)
 --------------------------------------------------------------------------------
 
 Os seguintes tempos de execução foram medidos em máquina com as
 seguintes definições:
 - RTX 3060;
 - 6 GB de VRAM;
-- 32 GB de RAM.
+- 32 GB de RAM;
+- 16 processadores lógicos.
 
 |  Versão  | Tempo I/O | Tempo K-Means | Tempo Total | Speedup |
 | Seq      | 33,669794 |   1546,740151 | 1580,409945 | ------- |
@@ -295,3 +296,9 @@ seguintes definições:
 | CUDA-08  | 18,451661 |     66,658061 |   85,109722 |  18,569 |
 | CUDA-16  | 19,456970 |     59,522780 |   78,979750 |  20,010 |
 | CUDA-32  | 15,345407 |     91,310362 |  106,655769 |  14,817 |
+| CUDA-64  | 21,424160 |    171,697072 |  193,121232 |   8,183 |
+| CUDA-128 | 17,433227 |    217,371278 |  234,804505 |   6,730 |
+| CUDA-256 | 20,579538 |    232,317526 |  252,897064 |   6,249 |
+
+Observação: As variações das execuções de CUDA referem-se às diferentes
+quantidades de threads por bloco.
